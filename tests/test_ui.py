@@ -68,3 +68,11 @@ def test_mobile_layout(wallet_page: Page):
     expect(wallet_page.get_by_test_id("balance-JPY")).to_have_text("1,000")
     page_width = wallet_page.evaluate("document.documentElement.scrollWidth")
     assert page_width <= 375
+
+
+def test_limit_message_in_english(wallet_page: Page):
+    """TC-14"""
+    wallet_page.get_by_role("button", name="English").click()
+    wallet_page.get_by_label("Exchange amount").fill("5000")  # 한도를 벗어난 금액
+    wallet_page.get_by_role("button", name="Exchange now").click()
+    expect(wallet_page.get_by_role("alert")).to_have_text("Check the exchange limit.")  # 화면에서 본 메시지
