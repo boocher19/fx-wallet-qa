@@ -30,9 +30,3 @@ def api(playwright, base_url):
     context.post("/api/reset")
     yield context
     context.dispose()
-
-
-@pytest.fixture
-def wallet_page(api, page):
-    page.goto("/")
-    return page

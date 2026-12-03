@@ -1,105 +1,207 @@
-"""전체 테스트를 실행하고 TC 번호별 결과를 엑셀 파일로 저장한다."""
+"""엑셀의 TC를 읽어 실행하고, 결과표와 버그 리포트를 만든다."""
 
+import logging
 import os
+import platform
 import re
 import sys
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from threading import Thread
 
-import pytest
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from playwright.sync_api import sync_playwright
+from werkzeug.serving import make_server
+
+from app.server import BUILD, app
+from keywords import Screen, WritingError
 
 ROOT = Path(__file__).parent
+CASE_FILE = ROOT / "테스트케이스.xlsx"
 COLORS = {"통과": "C6EFCE", "실패": "FFC7CE", "확인 필요": "FFEB9C", "미실행": "E7E6E6"}
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(Path.home() / ".playwright-browsers"))
 
 
-class ResultCollector:
-    """테스트 결과를 TC 번호별로 모은다."""
+@dataclass
+class Case:
+    id: str
+    requirement: str
+    title: str
+    steps: list
+    expected: list
+    known_bug: str
+    status: str = "미실행"
+    note: str = "자동화하지 않은 항목입니다. 직접 확인해 주세요."
+    failures: list = field(default_factory=list)
+    log: list = field(default_factory=list)
 
-    def __init__(self):
-        self.tc_of_test = {}
-        self.results = {}
 
-    def pytest_collection_modifyitems(self, items):
-        for item in items:
-            found = re.search(r"TC-\d+", f"{item.name} {item.function.__doc__}")
-            if found:
-                self.tc_of_test[item.nodeid] = found.group()
+def split_lines(cell):
+    """한 칸에 여러 줄로 적은 내용을 나누고 '1.' 같은 번호를 뗀다."""
+    lines = [line.strip() for line in str(cell or "").splitlines()]
+    return [re.sub(r"^\d+[.)]\s+", "", line) for line in lines if line]
 
-    def pytest_runtest_logreport(self, report):
-        tc = self.tc_of_test.get(report.nodeid)
-        if tc is None or (report.when != "call" and report.passed):
-            return
-        if hasattr(report, "wasxfail"):
-            result = ("실패", report.wasxfail)
-        elif report.passed:
-            result = ("통과", "")
-        elif "XPASS" in str(report.longrepr):
-            result = ("확인 필요", "알려진 결함이 고쳐진 것 같습니다. 다시 확인해 주세요.")
+
+def load_cases():
+    book = load_workbook(CASE_FILE, data_only=True)
+    items = {row[0]: row[1] for row in book["화면 항목"].iter_rows(min_row=2, values_only=True) if row[0]}
+    cases = [
+        Case(str(row[0]), row[1] or "", row[2] or "", split_lines(row[3]), split_lines(row[4]), row[5] or "")
+        for row in book["TC"].iter_rows(min_row=2, max_col=6, values_only=True)
+        if row[0]
+    ]
+    return cases, items
+
+
+def run_case(browser, url, case, items, folder):
+    if not case.steps or not case.expected:
+        return
+    context = browser.new_context(viewport={"width": 800, "height": 720})
+    context.request.post(f"{url}/api/reset")
+    page = context.new_page()
+    screen = Screen(page, items)
+    try:
+        screen.open(url)
+        for step in case.steps:
+            screen.perform(step)
+        checks = [screen.check(line) for line in case.expected]
+        case.failures = [check for check in checks if check[1] != check[2]]
+        if case.failures:
+            case.status = "실패"
+            case.note = case.known_bug or "새로운 결함"
+            page.screenshot(path=folder / f"{case.id}.png")
+        elif case.known_bug:
+            case.status, case.note = "확인 필요", f"{case.known_bug}이 고쳐진 것 같습니다. 다시 확인해 주세요."
         else:
-            crash = getattr(report.longrepr, "reprcrash", None)
-            message = crash.message if crash else str(report.longrepr)
-            result = ("실패", "새로운 실패: " + message.splitlines()[0])
-        self.results.setdefault(tc, []).append(result)
-
-    def summary(self, tc):
-        results = self.results.get(tc)
-        if not results:
-            return "미실행", "자동화되지 않은 항목입니다. 직접 확인해 주세요."
-        for status in ("실패", "확인 필요"):
-            notes = [note for result, note in results if result == status]
-            if notes:
-                return status, "\n".join(dict.fromkeys(notes))
-        return "통과", ""
+            case.status, case.note = "통과", ""
+    except WritingError as error:
+        case.status, case.note = "확인 필요", str(error)
+    case.log = screen.log
+    context.close()
 
 
-def read_test_cases():
-    lines = (ROOT / "docs" / "test-cases.md").read_text(encoding="utf-8").splitlines()
-    for line in lines:
-        if line.startswith("| TC-"):
-            tc, requirement, _, check, expected, _ = [cell.strip() for cell in line.strip("|").split("|")]
-            yield tc, requirement, check, expected
+def make_bug_reports(cases):
+    """실패한 TC를 결함별로 묶는다. 같은 결함은 리포트를 한 번만 만든다."""
+    groups = {}
+    for case in cases:
+        if case.status == "실패":
+            groups.setdefault(case.known_bug or f"신규 ({case.id})", []).append(case)
+    return [
+        {
+            "결함 번호": bug,
+            "제목": group[0].title,
+            "심각도": "직접 판단해 주세요",
+            "요구사항": group[0].requirement,
+            "관련 TC": ", ".join(case.id for case in group),
+            "재현 방법": ["앱을 연다"] + group[0].steps,
+            "기대 결과": [f"{name} = {expected}" for name, expected, _ in group[0].failures],
+            "실제 결과": [f"{name} = {actual}" for name, _, actual in group[0].failures],
+            "로그": group[0].log,
+            "스크린샷": f"{group[0].id}.png",
+        }
+        for bug, group in groups.items()
+    ]
 
 
-def save_excel(collector):
-    rows = [(*case, *collector.summary(case[0])) for case in read_test_cases()]
-    counts = {status: sum(row[4] == status for row in rows) for status in COLORS}
-    total = ", ".join(f"{status} {count}" for status, count in counts.items() if count)
+def numbered(lines):
+    return "\n".join(f"{number}. {line}" for number, line in enumerate(lines, 1))
 
+
+def summarize(cases):
+    counts = {status: sum(case.status == status for case in cases) for status in COLORS}
+    return f"총 {len(cases)}개: " + ", ".join(f"{status} {count}" for status, count in counts.items() if count)
+
+
+def save_markdown(cases, bugs, environment, path):
+    text = [f"# 테스트 결과\n\n{summarize(cases)}\n\n{environment}\n", "| TC | 확인 내용 | 결과 | 비고 |\n|---|---|---|---|"]
+    text += [f"| {case.id} | {case.title} | {case.status} | {case.note} |" for case in cases]
+    text.append("\n# 버그 리포트")
+    for bug in bugs:
+        text.append(
+            f"\n## {bug['결함 번호']}: {bug['제목']}\n\n"
+            f"- **심각도:** {bug['심각도']}\n- **요구사항:** {bug['요구사항']}\n- **관련 TC:** {bug['관련 TC']}\n\n"
+            f"**재현 방법**\n\n{numbered(bug['재현 방법'])}\n\n"
+            f"**기대 결과:** {', '.join(bug['기대 결과'])}\n\n**실제 결과:** {', '.join(bug['실제 결과'])}\n\n"
+            f"**로그:** {', '.join(bug['로그']) or '없음'}\n\n![{bug['제목']}]({bug['스크린샷']})"
+        )
+    path.write_text("\n".join(text) + "\n", encoding="utf-8")
+
+
+def add_table(sheet, headers, rows, widths):
+    sheet.append(headers)
+    for row in rows:
+        sheet.append(row)
+    for cells in sheet.iter_rows():
+        for cell in cells:
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="0B5C7A")
+    for cell, width in zip(sheet[1], widths):
+        sheet.column_dimensions[cell.column_letter].width = width
+    sheet.freeze_panes = "A2"
+
+
+def save_excel(cases, bugs, environment, path):
     book = Workbook()
     sheet = book.active
     sheet.title = "테스트 결과"
-    sheet.append([f"{datetime.now():%Y-%m-%d %H:%M} 실행: 총 {len(rows)}개 ({total})"])
-    sheet["A1"].font = Font(bold=True, size=14)
-    sheet.append(["TC 번호", "요구사항", "확인 내용", "기대 결과", "결과", "비고"])
-    for cell in sheet[2]:
-        cell.font = Font(bold=True, color="FFFFFF")
-        cell.fill = PatternFill("solid", fgColor="0B5C7A")
-    for row in rows:
-        sheet.append(row)
-        sheet.cell(sheet.max_row, 5).fill = PatternFill("solid", fgColor=COLORS[row[4]])
-    for row in sheet.iter_rows(min_row=2):
-        for cell in row:
-            cell.alignment = Alignment(wrap_text=True, vertical="center")
-    for column, width in zip("ABCDEF", (10, 14, 42, 34, 11, 52)):
-        sheet.column_dimensions[column].width = width
-    sheet.freeze_panes = "A3"
-    sheet.auto_filter.ref = f"A2:F{sheet.max_row}"
+    rows = [(case.id, case.requirement, case.title, case.status, case.note) for case in cases]
+    add_table(sheet, ["TC 번호", "요구사항", "확인 내용", "결과", "비고"], rows, (11, 16, 44, 11, 60))
+    for cell in sheet["D"][1:]:
+        cell.fill = PatternFill("solid", fgColor=COLORS[cell.value])
+    sheet.auto_filter.ref = sheet.dimensions
+    sheet.append([])
+    sheet.append([summarize(cases)])
+    sheet.append([environment])
 
-    path = ROOT / "results" / f"테스트결과_{datetime.now():%Y%m%d_%H%M%S}.xlsx"
-    path.parent.mkdir(exist_ok=True)
+    sheet = book.create_sheet("버그 리포트")
+    headers = ["결함 번호", "제목", "심각도", "요구사항", "관련 TC", "재현 방법", "기대 결과", "실제 결과", "로그", "스크린샷"]
+    rows = [
+        [numbered(bug[key]) if key == "재현 방법" else "\n".join(bug[key]) if isinstance(bug[key], list) else bug[key]
+         for key in headers]
+        for bug in bugs
+    ]
+    add_table(sheet, headers, rows, (14, 34, 18, 12, 16, 36, 36, 36, 32, 16))
+    for cell in sheet["J"][1:]:
+        cell.hyperlink = cell.value
+        cell.style = "Hyperlink"
     book.save(path)
-    print(f"\n총 {len(rows)}개: {total}\n결과표: {path}")
-    return path
+
+
+def main():
+    cases, items = load_cases()
+    now = datetime.now()
+    folder = ROOT / "results" / f"{now:%Y%m%d_%H%M%S}"
+    folder.mkdir(parents=True)
+
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    Thread(target=server.serve_forever, daemon=True).start()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        environment = f"{now:%Y-%m-%d %H:%M}, 빌드 {BUILD}, {platform.system()} {platform.release()}, Chromium {browser.version}"
+        for case in cases:
+            run_case(browser, f"http://127.0.0.1:{server.server_port}", case, items, folder)
+            print(f"{case.id:<8} {case.status}  {case.title}")
+        browser.close()
+    server.shutdown()
+
+    bugs = make_bug_reports(cases)
+    save_markdown(cases, bugs, environment, folder / "버그리포트.md")
+    save_excel(cases, bugs, environment, folder / "테스트결과.xlsx")
+    print(f"\n{summarize(cases)}\n버그 리포트 {len(bugs)}건\n저장 위치: {folder}")
+
+    if "--no-open" not in sys.argv:
+        try:
+            os.startfile(folder / "테스트결과.xlsx")
+        except (AttributeError, OSError):
+            print("결과표를 자동으로 열지 못했습니다. 저장 위치에서 직접 열어 주세요.")
+    # 새로운 결함이나 확인할 항목이 있으면 GitHub 자동 실행도 실패로 표시한다.
+    return any(case.status == "확인 필요" or (case.status == "실패" and not case.known_bug) for case in cases)
 
 
 if __name__ == "__main__":
-    collector = ResultCollector()
-    pytest.main(["-q", "--tb=no", "-W", "ignore", str(ROOT / "tests")], plugins=[collector])
-    result_file = save_excel(collector)
-    if "--no-open" not in sys.argv:
-        try:
-            os.startfile(result_file)
-        except (AttributeError, OSError):
-            print("결과표를 자동으로 열지 못했습니다. 위 파일을 직접 열어 주세요.")
+    sys.exit(main())

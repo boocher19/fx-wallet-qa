@@ -1,4 +1,4 @@
-"""금액 계산과 거절 규칙을 API로 확인한다. TC 번호는 docs/test-cases.md와 같다."""
+"""금액 계산과 거절 규칙을 화면 없이 API로도 확인한다. TC 번호는 테스트케이스.xlsx를 따른다."""
 
 import pytest
 
