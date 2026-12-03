@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>외화 지갑 (연습용)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, "Malgun Gothic", sans-serif; color: #1d2733; background: #f3f5f7; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  h1 { font-size: 24px; margin: 0; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  section { background: #fff; border: 1px solid #d9dfe5; border-radius: 8px; padding: 16px; margin-top: 16px; }
+  .balances, .forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+  .balances strong { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .forms section { margin-top: 0; }
+  .forms { margin-top: 16px; }
+  label { display: block; margin-bottom: 12px; }
+  input, select { display: block; width: 100%; padding: 10px; margin-top: 4px; font: inherit; border: 1px solid #9aa7b4; border-radius: 6px; background: #fff; }
+  button { padding: 10px 16px; font: inherit; border: 0; border-radius: 6px; color: #fff; background: #0b5c7a; cursor: pointer; }
+  header button { padding: 6px 12px; }
+  [role=alert] { color: #b3261e; font-weight: 600; }
+  ul { margin: 0; padding-left: 20px; }
+  footer { margin-top: 16px; color: #5b6875; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 data-text="title"></h1>
+    <div>
+      <button type="button" data-lang="ko">한국어</button>
+      <button type="button" data-lang="en">English</button>
+    </div>
+  </header>
+
+  <section class="balances">
+    <div>KRW <strong data-testid="balance-KRW"></strong></div>
+    <div>USD <strong data-testid="balance-USD"></strong></div>
+    <div>JPY <strong data-testid="balance-JPY"></strong></div>
+  </section>
+
+  <p role="alert" id="message"></p>
+
+  <div class="forms">
+    <section>
+      <form id="exchange">
+        <h2 data-text="exchange"></h2>
+        <label><span data-text="exchangeCurrency"></span>
+          <select name="currency"><option>USD</option><option>JPY</option></select></label>
+        <label><span data-text="exchangeAmount"></span>
+          <input name="amount" inputmode="decimal" autocomplete="off"></label>
+        <p><span data-text="estimate"></span>: <span data-testid="estimate">-</span></p>
+        <button data-text="exchangeButton"></button>
+      </form>
+    </section>
+    <section>
+      <form id="payments">
+        <h2 data-text="payment"></h2>
+        <label><span data-text="paymentCurrency"></span>
+          <select name="currency"><option>USD</option><option>JPY</option></select></label>
+        <label><span data-text="paymentAmount"></span>
+          <input name="amount" inputmode="decimal" autocomplete="off"></label>
+        <button data-text="paymentButton"></button>
+      </form>
+    </section>
+  </div>
+
+  <section>
+    <h2 data-text="history"></h2>
+    <ul data-testid="history"></ul>
+  </section>
+  <footer>Build <span id="build"></span></footer>
+</main>
+
+<script>
+const texts = {
+  ko: {
+    title: "외화 지갑", exchange: "환전", exchangeCurrency: "환전 통화", exchangeAmount: "환전 금액",
+    estimate: "예상 원화 금액", exchangeButton: "환전하기", payment: "결제", paymentCurrency: "결제 통화",
+    paymentAmount: "결제 금액", paymentButton: "결제하기", history: "거래내역",
+    INVALID_AMOUNT: "금액을 올바르게 입력해 주세요.", LIMIT_EXCEEDED: "1회 환전 한도를 확인해 주세요.",
+    INSUFFICIENT_KRW: "원화 잔액이 부족합니다.", INSUFFICIENT_BALANCE: "외화 잔액이 부족합니다.",
+  },
+  en: {
+    title: "Travel Money", exchange: "Exchange", exchangeCurrency: "Exchange currency", exchangeAmount: "Exchange amount",
+    estimate: "Estimated KRW", exchangeButton: "Exchange now", payment: "Payment", paymentCurrency: "Payment currency",
+    paymentAmount: "Payment amount", paymentButton: "Pay now", history: "Transactions",
+    INVALID_AMOUNT: "Enter a valid amount.", LIMIT_EXCEEDED: "Check the exchange limit.",
+    INSUFFICIENT_KRW: "Not enough KRW.",
+  },
+};
+let lang = "ko";
+let wallet;
+let errorCode = "";
+const $ = (selector) => document.querySelector(selector);
+const t = (key) => texts[lang][key] ?? texts.ko[key];
+const exchangeForm = $("#exchange");
+
+function render() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-text]").forEach((el) => { el.textContent = t(el.dataset.text); });
+  for (const [code, value] of Object.entries(wallet.balances)) {
+    $(`[data-testid=balance-${code}]`).textContent =
+      Number(value).toLocaleString("en-US", { minimumFractionDigits: code === "USD" ? 2 : 0 });
+  }
+  $("#message").textContent = errorCode ? t(errorCode) : "";
+  $("#build").textContent = wallet.build;
+  $("[data-testid=history]").replaceChildren(...wallet.transactions.map((item) => {
+    const row = document.createElement("li");
+    row.textContent = `${t(item.type)} ${item.currency} ${item.amount}`;
+    return row;
+  }));
+}
+
+function updateEstimate() {
+  const cents = Math.round(Number(exchangeForm.amount.value) * 100);
+  const rate = Math.round(Number(wallet.rates[exchangeForm.currency.value]) * 100);
+  $("[data-testid=estimate]").textContent = cents > 0 ? Math.floor(cents * rate / 10000).toLocaleString("en-US") : "-";
+}
+
+async function load() {
+  wallet = await (await fetch("/api/wallet")).json();
+  render();
+}
+
+async function submit(event) {
+  event.preventDefault();
+  const form = event.target;
+  const response = await fetch(`/api/${form.id}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ currency: form.currency.value, amount: form.amount.value }),
+  });
+  errorCode = response.ok ? "" : (await response.json()).error;
+  await load();
+}
+
+exchangeForm.amount.addEventListener("input", updateEstimate);
+exchangeForm.addEventListener("submit", submit);
+$("#payments").addEventListener("submit", submit);
+document.querySelectorAll("[data-lang]").forEach((button) => {
+  button.addEventListener("click", () => { lang = button.dataset.lang; render(); });
+});
+load();
+</script>
+</body>
+</html>
