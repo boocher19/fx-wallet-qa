@@ -2,4 +2,5 @@
 .browsers/
 .pytest_cache/
 __pycache__/
+results/
 test-results/

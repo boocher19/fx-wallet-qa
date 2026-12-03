@@ -35,6 +35,8 @@ $env:PLAYWRIGHT_BROWSERS_PATH="$HOME\.playwright-browsers"
 .\.venv\Scripts\python.exe -m pytest
 ```
 
+설치한 뒤에는 `테스트 실행.bat`을 더블클릭하면 전체 테스트를 실행하고 TC 번호별 결과를 엑셀로 보여줍니다. 테스트 케이스 문서에 있지만 자동화하지 않은 항목은 `미실행`으로 표시합니다.
+
 앱을 직접 써 보려면 `.\.venv\Scripts\python.exe -m app.server`를 실행하고 http://127.0.0.1:5000 을 엽니다.
 
 ## 참고
