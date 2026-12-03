@@ -16,7 +16,7 @@ from playwright.sync_api import sync_playwright
 from werkzeug.serving import make_server
 
 from app.server import BUILD, app
-from keywords import Screen, WritingError
+from keywords import NoResponse, Screen, WritingError
 
 ROOT = Path(__file__).parent
 CASE_FILE = ROOT / "테스트케이스.xlsx"
@@ -34,6 +34,7 @@ class Case:
     known_bug: str
     status: str = "미실행"
     note: str = "자동화하지 않은 항목입니다. 직접 확인해 주세요."
+    kind: str = ""
     failures: list = field(default_factory=list)
     log: list = field(default_factory=list)
 
@@ -65,19 +66,24 @@ def run_case(browser, url, case, items, folder):
     try:
         screen.open(url)
         for step in case.steps:
+            before = screen.snapshot()
             screen.perform(step)
         checks = [screen.check(line) for line in case.expected]
         case.failures = [check for check in checks if check[1] != check[2]]
-        if case.failures:
-            case.status = "실패"
-            case.note = case.known_bug or "새로운 결함"
-            page.screenshot(path=folder / f"{case.id}.png")
-        elif case.known_bug:
-            case.status, case.note = "확인 필요", f"{case.known_bug}이 고쳐진 것 같습니다. 다시 확인해 주세요."
-        else:
-            case.status, case.note = "통과", ""
+    except NoResponse as error:
+        case.failures = [(f"{error} 버튼", "눌림", "눌리지 않음")]
     except WritingError as error:
         case.status, case.note = "확인 필요", str(error)
+
+    if case.failures:
+        # 마지막 동작 뒤에 화면이 그대로면 무반응, 바뀌었는데 기대와 다르면 오작동이다.
+        case.kind = "무반응" if screen.snapshot() == before else "오작동"
+        case.status, case.note = "실패", f"{case.known_bug or '새로운 결함'} ({case.kind})"
+        page.screenshot(path=folder / f"{case.id}.png")
+    elif case.status != "확인 필요" and case.known_bug:
+        case.status, case.note = "확인 필요", f"{case.known_bug}이 고쳐진 것 같습니다. 다시 확인해 주세요."
+    elif case.status != "확인 필요":
+        case.status, case.note = "통과", ""
     case.log = screen.log
     context.close()
 
@@ -92,6 +98,7 @@ def make_bug_reports(cases):
         {
             "결함 번호": bug,
             "제목": group[0].title,
+            "유형": group[0].kind,
             "심각도": "직접 판단해 주세요",
             "요구사항": group[0].requirement,
             "관련 TC": ", ".join(case.id for case in group),
@@ -121,7 +128,7 @@ def save_markdown(cases, bugs, environment, path):
     for bug in bugs:
         text.append(
             f"\n## {bug['결함 번호']}: {bug['제목']}\n\n"
-            f"- **심각도:** {bug['심각도']}\n- **요구사항:** {bug['요구사항']}\n- **관련 TC:** {bug['관련 TC']}\n\n"
+            f"- **유형:** {bug['유형']}\n- **심각도:** {bug['심각도']}\n- **요구사항:** {bug['요구사항']}\n- **관련 TC:** {bug['관련 TC']}\n\n"
             f"**재현 방법**\n\n{numbered(bug['재현 방법'])}\n\n"
             f"**기대 결과:** {', '.join(bug['기대 결과'])}\n\n**실제 결과:** {', '.join(bug['실제 결과'])}\n\n"
             f"**로그:** {', '.join(bug['로그']) or '없음'}\n\n![{bug['제목']}]({bug['스크린샷']})"
@@ -158,14 +165,14 @@ def save_excel(cases, bugs, environment, path):
     sheet.append([environment])
 
     sheet = book.create_sheet("버그 리포트")
-    headers = ["결함 번호", "제목", "심각도", "요구사항", "관련 TC", "재현 방법", "기대 결과", "실제 결과", "로그", "스크린샷"]
+    headers = ["결함 번호", "제목", "유형", "심각도", "요구사항", "관련 TC", "재현 방법", "기대 결과", "실제 결과", "로그", "스크린샷"]
     rows = [
         [numbered(bug[key]) if key == "재현 방법" else "\n".join(bug[key]) if isinstance(bug[key], list) else bug[key]
          for key in headers]
         for bug in bugs
     ]
-    add_table(sheet, headers, rows, (14, 34, 18, 12, 16, 36, 36, 36, 32, 16))
-    for cell in sheet["J"][1:]:
+    add_table(sheet, headers, rows, (14, 34, 10, 18, 12, 16, 36, 36, 36, 32, 16))
+    for cell in sheet["K"][1:]:
         cell.hyperlink = cell.value
         cell.style = "Hyperlink"
     book.save(path)

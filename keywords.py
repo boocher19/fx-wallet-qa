@@ -6,8 +6,15 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import Error
 
+
+def button(page, name):
+    return page.get_by_role("button", name=name, exact=True)
+
+
 ACTIONS = [
-    (r"(.+) 누르기", lambda page, name: page.get_by_role("button", name=name, exact=True).click()),
+    (r"새로고침하기", lambda page: page.reload()),
+    (r"(.+) 두 번 누르기", lambda page, name: button(page, name).dblclick()),
+    (r"(.+) 누르기", lambda page, name: button(page, name).click()),
     (r"(.+?)에서 (.+) 선택", lambda page, name, value: page.get_by_label(name).select_option(value)),
     (r"(.+?)에 (.+) 입력", lambda page, name, value: page.get_by_label(name).fill(value)),
     (r"(.+) 비우기", lambda page, name: page.get_by_label(name).fill("")),
@@ -17,6 +24,10 @@ ACTIONS = [
 
 class WritingError(Exception):
     """앱의 결함이 아니라 TC를 잘못 적었을 가능성이 큰 문제."""
+
+
+class NoResponse(Exception):
+    """버튼이 화면에 있는데 눌리지 않는 문제."""
 
 
 class Screen:
@@ -58,22 +69,28 @@ class Screen:
                 try:
                     action(self.page, *match.groups())
                 except Error:
+                    if line.endswith("누르기") and button(self.page, match.group(1)).count():
+                        raise NoResponse(match.group(1))
                     raise WritingError(f"'{line}'을 실행하지 못했습니다. 이름이 화면과 같은지 확인해 주세요.")
                 self._wait_for_server()
                 return
         raise WritingError(f"'{line}'은 이해할 수 없는 순서입니다. '작성 방법' 시트를 확인해 주세요.")
 
     def check(self, line):
-        """(항목, 기대값, 실제값)을 돌려준다. 화면이 바뀔 시간을 1초까지 준다."""
+        """(항목, 기대값, 실제값)을 돌려준다. 사양서의 판정 기준대로 2초까지 기다린다."""
         name, separator, expected = line.partition(" = ")
         if not separator:
             raise WritingError(f"'{line}'은 '항목 = 값' 형식으로 적어 주세요.")
-        deadline = time.monotonic() + 1
+        deadline = time.monotonic() + 2
         while True:
             actual = self.read(name)
             if actual == expected or time.monotonic() > deadline:
                 return name, expected, actual
             self.page.wait_for_timeout(50)
+
+    def snapshot(self):
+        """화면이 바뀌었는지 비교할 수 있도록 모든 화면 항목의 글자를 모은다."""
+        return {name: self.page.locator(place).all_inner_texts() for name, place in self.items.items()}
 
     def read(self, name):
         if name == "가로 스크롤":
