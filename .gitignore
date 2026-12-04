@@ -2,6 +2,6 @@
 .browsers/
 .pytest_cache/
 __pycache__/
-results/
+/results/
 test-results/
 ~$*
