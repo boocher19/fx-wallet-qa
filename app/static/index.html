@@ -142,7 +142,7 @@ function render() {
   $("#build").textContent = wallet.build;
   $("[data-testid=history]").replaceChildren(...wallet.transactions.map((item) => {
     const row = document.createElement("li");
-    row.textContent = `${t(item.type)} ${item.currency} ${item.amount}`;
+    row.textContent = `${t(item.type)} ${item.currency} ${formatAmount(item.currency, item.amount)}`;
     return row;
   }));
 }
