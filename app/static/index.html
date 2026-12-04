@@ -21,6 +21,7 @@
   button { padding: 10px 16px; font: inherit; border: 0; border-radius: 6px; color: #fff; background: #0b5c7a; cursor: pointer; }
   header button { padding: 6px 12px; }
   [role=alert] { color: #b3261e; font-weight: 600; }
+  [role=status] { margin: 12px 0 0; min-height: 1.5em; color: #1b6e3c; font-weight: 600; }
   ul { margin: 0; padding-left: 20px; }
   footer { margin-top: 16px; color: #5b6875; font-size: 14px; }
 </style>
@@ -53,6 +54,7 @@
           <input name="amount" inputmode="decimal" autocomplete="off"></label>
         <p><span data-text="estimate"></span>: <span data-testid="estimate">-</span></p>
         <button data-text="exchangeButton"></button>
+        <p role="status" data-testid="notice"></p>
       </form>
     </section>
     <section>
@@ -80,6 +82,7 @@ const texts = {
     title: "외화 지갑", exchange: "환전", exchangeCurrency: "환전 통화", exchangeAmount: "환전 금액",
     estimate: "예상 원화 금액", exchangeButton: "환전하기", payment: "결제", paymentCurrency: "결제 통화",
     paymentAmount: "결제 금액", paymentButton: "결제하기", history: "거래내역",
+    exchanged: (money) => `${money} 환전이 완료되었습니다.`,
     INVALID_AMOUNT: "금액을 올바르게 입력해 주세요.", LIMIT_EXCEEDED: "1회 환전 한도를 확인해 주세요.",
     INSUFFICIENT_KRW: "원화 잔액이 부족합니다.", INSUFFICIENT_BALANCE: "외화 잔액이 부족합니다.",
   },
@@ -87,6 +90,7 @@ const texts = {
     title: "Travel Money", exchange: "Exchange", exchangeCurrency: "Exchange currency", exchangeAmount: "Exchange amount",
     estimate: "Estimated KRW", exchangeButton: "Exchange now", payment: "Payment", paymentCurrency: "Payment currency",
     paymentAmount: "Payment amount", paymentButton: "Pay now", history: "Transactions",
+    exchanged: (money) => `Exchanged ${money}.`,
     INVALID_AMOUNT: "Enter a valid amount.", LIMIT_EXCEEDED: "Check the exchange limit.",
     INSUFFICIENT_KRW: "Not enough KRW.", INSUFFICIENT_BALANCE: "Not enough foreign currency.",
   },
@@ -98,14 +102,42 @@ let errorCode = "";
 const $ = (selector) => document.querySelector(selector);
 const t = (key) => texts[lang][key] ?? texts.ko[key];
 const exchangeForm = $("#exchange");
+const formatAmount = (code, value) =>
+  Number(value).toLocaleString("en-US", { minimumFractionDigits: code === "USD" ? 2 : 0 });
+
+// 환전 성공 안내를 하나씩 3초 동안 보여준다 (REQ-12).
+const notices = [];
+let noticeTimer;
+
+function renderNotice() {
+  const item = notices[0];
+  $("[data-testid=notice]").textContent =
+    item ? t("exchanged")(`${item.currency} ${formatAmount(item.currency, item.amount)}`) : "";
+}
+
+function showNotice() {
+  renderNotice();
+  if (notices.length) noticeTimer = setTimeout(() => { notices.shift(); showNotice(); }, 3000);
+}
+
+function addNotice(item) {
+  notices.push(item);
+  if (notices.length === 1) showNotice();
+}
+
+function clearNotices() {
+  clearTimeout(noticeTimer);
+  notices.length = 0;
+  renderNotice();
+}
 
 function render() {
   document.documentElement.lang = lang;
   document.querySelectorAll("[data-text]").forEach((el) => { el.textContent = t(el.dataset.text); });
   for (const [code, value] of Object.entries(wallet.balances)) {
-    $(`[data-testid=balance-${code}]`).textContent =
-      Number(value).toLocaleString("en-US", { minimumFractionDigits: code === "USD" ? 2 : 0 });
+    $(`[data-testid=balance-${code}]`).textContent = formatAmount(code, value);
   }
+  renderNotice();
   $("#message").textContent = errorCode ? t(errorCode) : "";
   $("#build").textContent = wallet.build;
   $("[data-testid=history]").replaceChildren(...wallet.transactions.map((item) => {
@@ -137,8 +169,13 @@ async function submit(event) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ currency: form.currency.value, amount: form.amount.value }),
   });
-  errorCode = response.ok ? "" : (await response.json()).error;
+  const result = await response.json();
+  errorCode = response.ok ? "" : result.error;
   await load();
+  if (form === exchangeForm) {
+    if (response.ok) addNotice(result.transactions[0]);
+    else clearNotices();
+  }
 }
 
 exchangeForm.amount.addEventListener("input", updateEstimate);

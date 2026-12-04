@@ -4,7 +4,7 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 
 from flask import Flask, jsonify, request
 
-BUILD = "1.1.0"
+BUILD = "1.2.0"
 CURRENCIES = {
     "USD": {"rate": Decimal("1385.50"), "unit": Decimal("0.01"), "min": 1, "max": 1000},
     "JPY": {"rate": Decimal("9.27"), "unit": Decimal("1"), "min": 100, "max": 150000},

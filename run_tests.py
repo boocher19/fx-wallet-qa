@@ -50,7 +50,7 @@ def load_cases():
     book = load_workbook(CASE_FILE, data_only=True)
     items = {row[0]: row[1] for row in book["화면 항목"].iter_rows(min_row=2, values_only=True) if row[0]}
     cases = [
-        Case(str(row[0]), row[1] or "", row[2] or "", split_lines(row[3]), split_lines(row[4]), row[5] or "", row[6] or "")
+        Case(str(row[0]), row[1] or "", " ".join(str(row[2] or "").split()), split_lines(row[3]), split_lines(row[4]), row[5] or "", row[6] or "")
         for row in book["TC"].iter_rows(min_row=2, max_col=7, values_only=True)
         if row[0]
     ]
