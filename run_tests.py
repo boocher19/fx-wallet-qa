@@ -32,6 +32,7 @@ class Case:
     steps: list
     expected: list
     known_bug: str
+    fixed_bug: str
     status: str = "미실행"
     note: str = "자동화하지 않은 항목입니다. 직접 확인해 주세요."
     kind: str = ""
@@ -49,11 +50,13 @@ def load_cases():
     book = load_workbook(CASE_FILE, data_only=True)
     items = {row[0]: row[1] for row in book["화면 항목"].iter_rows(min_row=2, values_only=True) if row[0]}
     cases = [
-        Case(str(row[0]), row[1] or "", row[2] or "", split_lines(row[3]), split_lines(row[4]), row[5] or "")
-        for row in book["TC"].iter_rows(min_row=2, max_col=6, values_only=True)
+        Case(str(row[0]), row[1] or "", row[2] or "", split_lines(row[3]), split_lines(row[4]), row[5] or "", row[6] or "")
+        for row in book["TC"].iter_rows(min_row=2, max_col=7, values_only=True)
         if row[0]
     ]
-    return cases, items
+    headers, *rows = book["버그 이력"].iter_rows(values_only=True)
+    history = [{key: value or "" for key, value in zip(headers, row)} for row in rows if row[0]]
+    return cases, items, history
 
 
 def run_case(browser, url, case, items, folder):
@@ -79,11 +82,13 @@ def run_case(browser, url, case, items, folder):
         # 마지막 동작 뒤에 화면이 그대로면 무반응, 바뀌었는데 기대와 다르면 오작동이다.
         case.kind = "무반응" if screen.snapshot() == before else "오작동"
         case.status, case.note = "실패", f"{case.known_bug or '새로운 결함'} ({case.kind})"
+        if case.fixed_bug:
+            case.note += f". 해결했던 결함이 다시 나타났는지 확인해 주세요: {case.fixed_bug}"
         page.screenshot(path=folder / f"{case.id}.png")
     elif case.status != "확인 필요" and case.known_bug:
         case.status, case.note = "확인 필요", f"{case.known_bug}이 고쳐진 것 같습니다. 다시 확인해 주세요."
     elif case.status != "확인 필요":
-        case.status, case.note = "통과", ""
+        case.status, case.note = "통과", case.fixed_bug
     case.log = screen.log
     context.close()
 
@@ -97,6 +102,7 @@ def make_bug_reports(cases):
     return [
         {
             "결함 번호": bug,
+            "상태": "미해결",
             "제목": group[0].title,
             "유형": group[0].kind,
             "심각도": "직접 판단해 주세요",
@@ -121,10 +127,14 @@ def summarize(cases):
     return f"총 {len(cases)}개: " + ", ".join(f"{status} {count}" for status, count in counts.items() if count)
 
 
-def save_markdown(cases, bugs, environment, path):
+def is_fixed(bug):
+    return "해결" in bug["상태"].replace("미해결", "")
+
+
+def save_markdown(cases, bugs, history, environment, path):
     text = [f"# 테스트 결과\n\n{summarize(cases)}\n\n{environment}\n", "| TC | 확인 내용 | 결과 | 비고 |\n|---|---|---|---|"]
     text += [f"| {case.id} | {case.title} | {case.status} | {case.note} |" for case in cases]
-    text.append("\n# 버그 리포트" if bugs else "\n# 버그 리포트\n\n없음")
+    text.append("\n# 버그 리포트" if bugs else "\n# 버그 리포트\n\n새로 발견한 결함 없음")
     for bug in bugs:
         text.append(
             f"\n## {bug['결함 번호']}: {bug['제목']}\n\n"
@@ -133,6 +143,11 @@ def save_markdown(cases, bugs, environment, path):
             f"**기대 결과:** {', '.join(bug['기대 결과'])}\n\n**실제 결과:** {', '.join(bug['실제 결과'])}\n\n"
             f"**로그:** {', '.join(bug['로그']) or '없음'}\n\n![{bug['제목']}]({bug['스크린샷']})"
         )
+    if history:
+        text.append("\n## 이전에 발견한 결함\n\n| 결함 | 심각도 | 상태 |\n|---|---|---|")
+    for bug in history:
+        name = f"{bug['결함 번호']} {bug['제목']}"
+        text.append(f"| {f'~~{name}~~' if is_fixed(bug) else name} | {bug['심각도']} | {bug['상태']} |")
     path.write_text("\n".join(text) + "\n", encoding="utf-8")
 
 
@@ -151,7 +166,7 @@ def add_table(sheet, headers, rows, widths):
     sheet.freeze_panes = "A2"
 
 
-def save_excel(cases, bugs, environment, path):
+def save_excel(cases, bugs, history, environment, path):
     book = Workbook()
     sheet = book.active
     sheet.title = "테스트 결과"
@@ -165,21 +180,29 @@ def save_excel(cases, bugs, environment, path):
     sheet.append([environment])
 
     sheet = book.create_sheet("버그 리포트")
-    headers = ["결함 번호", "제목", "유형", "심각도", "요구사항", "관련 TC", "재현 방법", "기대 결과", "실제 결과", "로그", "스크린샷"]
+    headers = ["결함 번호", "상태", "제목", "유형", "심각도", "요구사항", "관련 TC", "재현 방법", "기대 결과", "실제 결과", "로그", "스크린샷"]
     rows = [
-        [numbered(bug[key]) if key == "재현 방법" else "\n".join(bug[key]) if isinstance(bug[key], list) else bug[key]
+        [bug[key] if isinstance(bug[key], str) else numbered(bug[key]) if key == "재현 방법" else "\n".join(bug[key])
          for key in headers]
-        for bug in bugs
+        for bug in bugs + history
     ]
-    add_table(sheet, headers, rows, (14, 34, 10, 18, 12, 16, 36, 36, 36, 32, 16))
-    for cell in sheet["K"][1:]:
-        cell.hyperlink = cell.value
-        cell.style = "Hyperlink"
+    add_table(sheet, headers, rows, (14, 16, 34, 10, 18, 12, 16, 36, 36, 36, 32, 16))
+    for row, bug in zip(sheet.iter_rows(min_row=2), bugs + history):
+        if is_fixed(bug):
+            # 해결된 결함은 지우지 않고 번호와 제목에 줄을 긋는다.
+            row[0].font = row[2].font = Font(strike=True)
+            row[1].fill = PatternFill("solid", fgColor=COLORS["통과"])
+        link = row[11]
+        if link.value:
+            # 버그 이력의 스크린샷은 프로젝트 폴더 기준 경로로 적혀 있다.
+            link.hyperlink = link.value if bug in bugs else f"../../{link.value}"
+            link.value = Path(link.value).name
+            link.style = "Hyperlink"
     book.save(path)
 
 
 def main():
-    cases, items = load_cases()
+    cases, items, history = load_cases()
     now = datetime.now()
     folder = ROOT / "results" / f"{now:%Y%m%d_%H%M%S}"
     folder.mkdir(parents=True)
@@ -197,9 +220,11 @@ def main():
     server.shutdown()
 
     bugs = make_bug_reports(cases)
-    save_markdown(cases, bugs, environment, folder / "버그리포트.md")
-    save_excel(cases, bugs, environment, folder / "테스트결과.xlsx")
-    print(f"\n{summarize(cases)}\n버그 리포트 {len(bugs)}건\n저장 위치: {folder}")
+    current = {bug["결함 번호"] for bug in bugs}
+    history = [bug for bug in history if bug["결함 번호"] not in current]
+    save_markdown(cases, bugs, history, environment, folder / "버그리포트.md")
+    save_excel(cases, bugs, history, environment, folder / "테스트결과.xlsx")
+    print(f"\n{summarize(cases)}\n이번에 발견한 결함 {len(bugs)}건, 해결된 결함 {sum(map(is_fixed, history))}건\n저장 위치: {folder}")
 
     if "--no-open" not in sys.argv:
         try:
