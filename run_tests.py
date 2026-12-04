@@ -124,7 +124,7 @@ def summarize(cases):
 def save_markdown(cases, bugs, environment, path):
     text = [f"# 테스트 결과\n\n{summarize(cases)}\n\n{environment}\n", "| TC | 확인 내용 | 결과 | 비고 |\n|---|---|---|---|"]
     text += [f"| {case.id} | {case.title} | {case.status} | {case.note} |" for case in cases]
-    text.append("\n# 버그 리포트")
+    text.append("\n# 버그 리포트" if bugs else "\n# 버그 리포트\n\n없음")
     for bug in bugs:
         text.append(
             f"\n## {bug['결함 번호']}: {bug['제목']}\n\n"

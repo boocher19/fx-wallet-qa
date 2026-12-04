@@ -15,19 +15,16 @@ def get_wallet(api):
     return api.get("/api/wallet").json()
 
 
-bug_001 = pytest.mark.xfail(reason="BUG-001: 한도 최댓값 환전이 거절됨", strict=True)
-
-
 @pytest.mark.parametrize(
     "currency, amount, expected_status",
     [
         pytest.param("USD", "0.99", 400, id="TC-01-USD-min-minus"),
         pytest.param("USD", "1", 200, id="TC-01-USD-min"),
-        pytest.param("USD", "1000", 200, id="TC-01-USD-max", marks=bug_001),
+        pytest.param("USD", "1000", 200, id="TC-01-USD-max"),
         pytest.param("USD", "1000.01", 400, id="TC-01-USD-max-plus"),
         pytest.param("JPY", "99", 400, id="TC-01-JPY-min-minus"),
         pytest.param("JPY", "100", 200, id="TC-01-JPY-min"),
-        pytest.param("JPY", "150000", 200, id="TC-01-JPY-max", marks=bug_001),
+        pytest.param("JPY", "150000", 200, id="TC-01-JPY-max"),
         pytest.param("JPY", "150001", 400, id="TC-01-JPY-max-plus"),
     ],
 )
@@ -92,7 +89,6 @@ def test_payment_over_balance_keeps_balance(api):
     assert get_wallet(api)["balances"]["USD"] == "10.00"
 
 
-@pytest.mark.xfail(reason="BUG-002: 실패한 결제가 거래내역에 남음", strict=True)
 def test_failed_payment_is_not_in_history(api):
     """TC-07"""
     pay(api, "USD", "10")

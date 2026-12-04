@@ -13,6 +13,7 @@ def button(page, name):
 
 ACTIONS = [
     (r"새로고침하기", lambda page: page.reload()),
+    (r"(\d+)초 기다리기", lambda page, seconds: page.wait_for_timeout(int(seconds) * 1000)),
     (r"(.+) 두 번 누르기", lambda page, name: button(page, name).dblclick()),
     (r"(.+) 누르기", lambda page, name: button(page, name).click()),
     (r"(.+?)에서 (.+) 선택", lambda page, name, value: page.get_by_label(name).select_option(value)),

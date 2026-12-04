@@ -88,10 +88,11 @@ const texts = {
     estimate: "Estimated KRW", exchangeButton: "Exchange now", payment: "Payment", paymentCurrency: "Payment currency",
     paymentAmount: "Payment amount", paymentButton: "Pay now", history: "Transactions",
     INVALID_AMOUNT: "Enter a valid amount.", LIMIT_EXCEEDED: "Check the exchange limit.",
-    INSUFFICIENT_KRW: "Not enough KRW.",
+    INSUFFICIENT_KRW: "Not enough KRW.", INSUFFICIENT_BALANCE: "Not enough foreign currency.",
   },
 };
-let lang = "ko";
+let lang = localStorage.getItem("lang") ?? "ko";
+const lastSubmit = {};
 let wallet;
 let errorCode = "";
 const $ = (selector) => document.querySelector(selector);
@@ -128,6 +129,9 @@ async function load() {
 async function submit(event) {
   event.preventDefault();
   const form = event.target;
+  // 같은 버튼을 1초 안에 다시 누르면 처리하지 않는다 (REQ-11).
+  if (Date.now() - (lastSubmit[form.id] ?? 0) < 1000) return;
+  lastSubmit[form.id] = Date.now();
   const response = await fetch(`/api/${form.id}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -138,10 +142,15 @@ async function submit(event) {
 }
 
 exchangeForm.amount.addEventListener("input", updateEstimate);
+exchangeForm.currency.addEventListener("change", updateEstimate);
 exchangeForm.addEventListener("submit", submit);
 $("#payments").addEventListener("submit", submit);
 document.querySelectorAll("[data-lang]").forEach((button) => {
-  button.addEventListener("click", () => { lang = button.dataset.lang; render(); });
+  button.addEventListener("click", () => {
+    lang = button.dataset.lang;
+    localStorage.setItem("lang", lang);
+    render();
+  });
 });
 load();
 </script>

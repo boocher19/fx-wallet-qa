@@ -4,7 +4,7 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 
 from flask import Flask, jsonify, request
 
-BUILD = "1.0.0"
+BUILD = "1.1.0"
 CURRENCIES = {
     "USD": {"rate": Decimal("1385.50"), "unit": Decimal("0.01"), "min": 1, "max": 1000},
     "JPY": {"rate": Decimal("9.27"), "unit": Decimal("1"), "min": 100, "max": 150000},
@@ -71,7 +71,7 @@ def get_wallet():
 def exchange():
     currency, amount = read_request()
     rule = CURRENCIES[currency]
-    if amount < rule["min"] or amount >= rule["max"]:
+    if amount < rule["min"] or amount > rule["max"]:
         raise WalletError("LIMIT_EXCEEDED")
     cost = (amount * rule["rate"]).quantize(Decimal("1"), rounding=ROUND_DOWN)
     if cost > balances["KRW"]:
@@ -85,10 +85,10 @@ def exchange():
 @app.post("/api/payments")
 def pay():
     currency, amount = read_request()
-    add_transaction("payment", currency, amount)
     if amount > balances[currency]:
         raise WalletError("INSUFFICIENT_BALANCE")
     balances[currency] -= amount
+    add_transaction("payment", currency, amount)
     return jsonify(wallet())
 
 
