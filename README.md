@@ -72,7 +72,9 @@
 
 ## 실행 방법 (Windows, Python 3.13)
 
-처음 한 번만 설치합니다.
+[Python 3.13](https://www.python.org/downloads/)을 설치한 뒤 `테스트 실행.bat`을 더블클릭하면 됩니다. 폴더 위치와 상관없이 실행되고, 결과는 `results` 폴더에 저장됩니다.
+
+GitHub에서 내려받아 처음 실행하면 `.venv`를 만들고 필요한 패키지와 브라우저(Chromium)를 자동으로 설치합니다(몇 분 걸림). 직접 설치하려면:
 
 ```powershell
 py -3.13 -m venv .venv
@@ -80,8 +82,6 @@ py -3.13 -m venv .venv
 $env:PLAYWRIGHT_BROWSERS_PATH="$HOME\.playwright-browsers"
 .\.venv\Scripts\python.exe -m playwright install chromium
 ```
-
-그다음부터는 `테스트 실행.bat`을 더블클릭하면 됩니다. 결과는 `results` 폴더에 저장됩니다.
 
 앱을 직접 써 보려면 파일이 있는 폴더 주소창에 POWERSHELL 을 입력하여, 열린 창에  `.\.venv\Scripts\python.exe -m app.server`를 실행하고 http://127.0.0.1:5000 을 엽니다.
 
