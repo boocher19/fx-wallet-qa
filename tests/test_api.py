@@ -93,3 +93,14 @@ def test_failed_payment_is_not_in_history(api):
     """TC-07"""
     pay(api, "USD", "10")
     assert get_wallet(api)["transactions"] == []
+
+
+def test_payment_is_canceled_only_once(api):
+    """REQ-13"""
+    exchange(api, "USD", "100")
+    payment = pay(api, "USD", "10").json()["transactions"][0]
+    url = f"/api/payments/{payment['id']}/cancel"
+
+    assert api.post(url).status == 200
+    assert api.post(url).status == 400
+    assert get_wallet(api)["balances"]["USD"] == "100.00"

@@ -23,6 +23,9 @@
   [role=alert] { color: #b3261e; font-weight: 600; }
   [role=status] { margin: 12px 0 0; min-height: 1.5em; color: #1b6e3c; font-weight: 600; }
   ul { margin: 0; padding-left: 20px; }
+  li { margin-top: 8px; }
+  li button { margin-left: 12px; padding: 4px 10px; font-size: 14px; }
+  button:disabled { opacity: .5; cursor: default; }
   footer { margin-top: 16px; color: #5b6875; font-size: 14px; }
 </style>
 </head>
@@ -71,6 +74,7 @@
 
   <section>
     <h2 data-text="history"></h2>
+    <p role="status" data-testid="cancel-notice"></p>
     <ul data-testid="history"></ul>
   </section>
   <footer>Build <span id="build"></span></footer>
@@ -83,6 +87,8 @@ const texts = {
     estimate: "예상 원화 금액", exchangeButton: "환전하기", payment: "결제", paymentCurrency: "결제 통화",
     paymentAmount: "결제 금액", paymentButton: "결제하기", history: "거래내역",
     exchanged: (money) => `${money} 환전이 완료되었습니다.`,
+    cancelButton: (money) => `${money} 취소`, canceled: "(취소됨)",
+    paymentCanceled: (money) => `${money} 결제가 취소되었습니다.`,
     INVALID_AMOUNT: "금액을 올바르게 입력해 주세요.", LIMIT_EXCEEDED: "1회 환전 한도를 확인해 주세요.",
     INSUFFICIENT_KRW: "원화 잔액이 부족합니다.", INSUFFICIENT_BALANCE: "외화 잔액이 부족합니다.",
   },
@@ -91,6 +97,8 @@ const texts = {
     estimate: "Estimated KRW", exchangeButton: "Exchange now", payment: "Payment", paymentCurrency: "Payment currency",
     paymentAmount: "Payment amount", paymentButton: "Pay now", history: "Transactions",
     exchanged: (money) => `Exchanged ${money}.`,
+    cancelButton: (money) => `Cancel ${money}`, canceled: "(Canceled)",
+    paymentCanceled: (money) => `Canceled ${money} payment.`,
     INVALID_AMOUNT: "Enter a valid amount.", LIMIT_EXCEEDED: "Check the exchange limit.",
     INSUFFICIENT_KRW: "Not enough KRW.", INSUFFICIENT_BALANCE: "Not enough foreign currency.",
   },
@@ -105,31 +113,34 @@ const exchangeForm = $("#exchange");
 const formatAmount = (code, value) =>
   Number(value).toLocaleString("en-US", { minimumFractionDigits: code === "USD" ? 2 : 0 });
 
-// 환전 성공 안내를 하나씩 3초 동안 보여준다 (REQ-12).
-const notices = [];
-let noticeTimer;
+const formatMoney = (item) => `${item.currency} ${formatAmount(item.currency, item.amount)}`;
 
-function renderNotice() {
-  const item = notices[0];
-  $("[data-testid=notice]").textContent =
-    item ? t("exchanged")(`${item.currency} ${formatAmount(item.currency, item.amount)}`) : "";
+// 안내를 하나씩 3초 동안 보여준다 (REQ-12, REQ-13).
+function createNotices(testId, textKey) {
+  const items = [];
+  let timer;
+  function render() {
+    $(`[data-testid=${testId}]`).textContent = items.length ? t(textKey)(formatMoney(items[0])) : "";
+  }
+  function show() {
+    render();
+    if (items.length) timer = setTimeout(() => { items.shift(); show(); }, 3000);
+  }
+  return {
+    render,
+    add(item) {
+      items.push(item);
+      if (items.length === 1) show();
+    },
+    clear() {
+      clearTimeout(timer);
+      items.length = 0;
+      render();
+    },
+  };
 }
-
-function showNotice() {
-  renderNotice();
-  if (notices.length) noticeTimer = setTimeout(() => { notices.shift(); showNotice(); }, 3000);
-}
-
-function addNotice(item) {
-  notices.push(item);
-  if (notices.length === 1) showNotice();
-}
-
-function clearNotices() {
-  clearTimeout(noticeTimer);
-  notices.length = 0;
-  renderNotice();
-}
+const exchangeNotices = createNotices("notice", "exchanged");
+const cancelNotices = createNotices("cancel-notice", "paymentCanceled");
 
 function render() {
   document.documentElement.lang = lang;
@@ -137,12 +148,20 @@ function render() {
   for (const [code, value] of Object.entries(wallet.balances)) {
     $(`[data-testid=balance-${code}]`).textContent = formatAmount(code, value);
   }
-  renderNotice();
+  exchangeNotices.render();
+  cancelNotices.render();
   $("#message").textContent = errorCode ? t(errorCode) : "";
   $("#build").textContent = wallet.build;
   $("[data-testid=history]").replaceChildren(...wallet.transactions.map((item) => {
     const row = document.createElement("li");
-    row.textContent = `${t(item.type)} ${item.currency} ${formatAmount(item.currency, item.amount)}`;
+    row.textContent = `${t(item.type)} ${formatMoney(item)}${item.canceled ? ` ${t("canceled")}` : ""}`;
+    if (item.type === "payment" && !item.canceled) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = t("cancelButton")(formatMoney(item));
+      button.addEventListener("click", () => cancelPayment(item, button));
+      row.append(button);
+    }
     return row;
   }));
 }
@@ -156,6 +175,14 @@ function updateEstimate() {
 async function load() {
   wallet = await (await fetch("/api/wallet")).json();
   render();
+}
+
+async function cancelPayment(item, button) {
+  button.disabled = true; // 빠르게 두 번 눌러도 한 번만 취소한다 (REQ-13).
+  const response = await fetch(`/api/payments/${item.id}/cancel`, { method: "POST" });
+  if (response.ok) errorCode = "";
+  await load();
+  if (response.ok) cancelNotices.add(item);
 }
 
 async function submit(event) {
@@ -173,8 +200,8 @@ async function submit(event) {
   errorCode = response.ok ? "" : result.error;
   await load();
   if (form === exchangeForm) {
-    if (response.ok) addNotice(result.transactions[0]);
-    else clearNotices();
+    if (response.ok) exchangeNotices.add(result.transactions[0]);
+    else exchangeNotices.clear();
   }
 }
 

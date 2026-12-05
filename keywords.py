@@ -23,6 +23,16 @@ ACTIONS = [
 ]
 
 
+# 거래내역처럼 버튼이 들어 있는 항목은 버튼 이름을 빼고 읽는다.
+TEXT_WITHOUT_BUTTONS = """element => {
+  const buttons = [...element.querySelectorAll("button")];
+  buttons.forEach(button => { button.hidden = true; });
+  const text = element.innerText;
+  buttons.forEach(button => { button.hidden = false; });
+  return text;
+}"""
+
+
 class WritingError(Exception):
     """앱의 결함이 아니라 TC를 잘못 적었을 가능성이 큰 문제."""
 
@@ -70,7 +80,7 @@ class Screen:
                 try:
                     action(self.page, *match.groups())
                 except Error:
-                    if line.endswith("누르기") and button(self.page, match.group(1)).count():
+                    if line.endswith("누르기") and button(self.page, match.group(1)).count() == 1:
                         raise NoResponse(match.group(1))
                     raise WritingError(f"'{line}'을 실행하지 못했습니다. 이름이 화면과 같은지 확인해 주세요.")
                 self._wait_for_server()
@@ -97,6 +107,8 @@ class Screen:
         if name == "가로 스크롤":
             scrolls = self.page.evaluate("document.documentElement.scrollWidth > window.innerWidth")
             return "있음" if scrolls else "없음"
+        if name.endswith(" 버튼"):
+            return "있음" if button(self.page, name.removesuffix(" 버튼")).count() else "없음"
         if name.endswith(" 언어"):
             text = self.read(name.removesuffix(" 언어"))
             if text == "없음":
@@ -105,7 +117,7 @@ class Screen:
         if name not in self.items:
             raise WritingError(f"'{name}'이 '화면 항목' 시트에 없습니다.")
         try:
-            text = self.page.locator(self.items[name]).inner_text()
+            text = self.page.locator(self.items[name]).evaluate(TEXT_WITHOUT_BUTTONS)
         except Error:
             raise WritingError(f"'{name}'을 화면에서 찾지 못했습니다. '화면 항목' 시트의 위치를 확인해 주세요.")
         return text.strip().replace("\n", ", ") or "없음"

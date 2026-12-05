@@ -4,7 +4,7 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 
 from flask import Flask, jsonify, request
 
-BUILD = "1.2.1"
+BUILD = "1.3.0"
 CURRENCIES = {
     "USD": {"rate": Decimal("1385.50"), "unit": Decimal("0.01"), "min": 1, "max": 1000},
     "JPY": {"rate": Decimal("9.27"), "unit": Decimal("1"), "min": 100, "max": 150000},
@@ -40,7 +40,9 @@ def read_request():
 
 
 def add_transaction(kind, currency, amount):
-    transactions.insert(0, {"type": kind, "currency": currency, "amount": str(amount)})
+    transactions.insert(0, {
+        "id": len(transactions) + 1, "type": kind, "currency": currency, "amount": str(amount), "canceled": False,
+    })
 
 
 def wallet():
@@ -90,6 +92,16 @@ def pay():
     balances[currency] -= amount
     add_transaction("payment", currency, amount)
     return jsonify(wallet())
+
+
+@app.post("/api/payments/<int:payment_id>/cancel")
+def cancel_payment(payment_id):
+    for item in transactions:
+        if item["id"] == payment_id and item["type"] == "payment" and not item["canceled"]:
+            item["canceled"] = True
+            balances[item["currency"]] += Decimal(item["amount"])
+            return jsonify(wallet())
+    raise WalletError("CANNOT_CANCEL")
 
 
 @app.post("/api/reset")
