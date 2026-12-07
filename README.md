@@ -72,7 +72,7 @@
 
 ## 실행 방법 (Windows, Python 3.13)
 
-[Python 3.13](https://www.python.org/downloads/)을 설치한 뒤 `테스트 실행.bat`을 더블클릭하면 됩니다. 폴더 위치와 상관없이 실행되고, 결과는 `results` 폴더에 저장됩니다.
+[Python 3.13](https://www.python.org/downloads/)을 설치한 뒤 `테스트 실행.bat`을 더블클릭하면 됩니다. 폴더 위치와 상관없이 실행되고, 결과는 `results` 폴더에 저장됩니다. 실행하는 동안 브라우저 창이 떠서 TC가 진행되는 모습을 볼 수 있습니다(3초 안내를 확인하는 TC가 있어 속도는 늦추지 않음). GitHub 자동 실행에서는 창 없이 실행됩니다.
 
 GitHub에서 내려받아 처음 실행하면 `.venv`를 만들고 필요한 패키지와 브라우저(Chromium)를 자동으로 설치합니다(몇 분 걸림). 직접 설치하려면:
 

@@ -211,7 +211,9 @@ def main():
     server = make_server("127.0.0.1", 0, app, threaded=True)
     Thread(target=server.serve_forever, daemon=True).start()
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        # 내 PC에서는 브라우저 창을 띄워 진행 과정을 보여 준다. GitHub 자동 실행(CI)에는 화면이 없어서 창 없이 실행한다.
+        # 일부러 늦추지는 않는다(slow_mo 없음). 성공 안내가 3초 뒤 사라지는 것을 확인하는 TC(TC-25, 26)가 시간에 민감하기 때문이다.
+        browser = playwright.chromium.launch(headless=bool(os.environ.get("CI")))
         environment = f"{now:%Y-%m-%d %H:%M}, 빌드 {BUILD}, {platform.system()} {platform.release()}, Chromium {browser.version}"
         for case in cases:
             run_case(browser, f"http://127.0.0.1:{server.server_port}", case, items, folder)
